@@ -1,0 +1,513 @@
+openapi: 3.1.0
+info:
+  title: AgentKit Africa API
+  version: 1.0.0
+  description: Agent-first financial infrastructure for East Africa. All endpoints are designed for programmatic access — no human UI required.
+
+servers:
+  - url: http://localhost:3000
+    description: Local development
+  - url: https://api.agentkit.africa
+    description: Production
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API key obtained from POST /auth/register
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, success, failed]
+        destination:
+          type: string
+        amount:
+          type: string
+        asset:
+          type: string
+          example: USDC
+        txHash:
+          type: string
+        memo:
+          type: string
+        error:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+
+    MoMoTransfer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, success, failed]
+        recipientPhone:
+          type: string
+        amount:
+          type: string
+        currency:
+          type: string
+        transactionId:
+          type: string
+        note:
+          type: string
+        error:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+
+    Transfer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, success, failed]
+        corridor:
+          type: string
+          enum: [UG_KE, UG_RW, KE_UG, KE_RW]
+        amountUsd:
+          type: string
+        sourceAmount:
+          type: string
+        destAmount:
+          type: string
+        sourceCurrency:
+          type: string
+        destCurrency:
+          type: string
+        fxRate:
+          type: number
+        recipientAddress:
+          type: string
+        error:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        '200':
+          description: Server is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /auth/register:
+    post:
+      summary: Register an agent and get an API key
+      description: One-time registration. Returns a testnet API key immediately. Store it securely — it is never shown again.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name]
+              properties:
+                email:
+                  type: string
+                  format: email
+                name:
+                  type: string
+      responses:
+        '201':
+          description: Agent registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agentId:
+                    type: string
+                    format: uuid
+                  apiKey:
+                    type: string
+                    example: ak_test_...
+                  environment:
+                    type: string
+                    example: testnet
+        '409':
+          description: Email already registered
+
+  /balance:
+    get:
+      summary: Get USDC wallet balance
+      responses:
+        '200':
+          description: Current balance
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  asset:
+                    type: string
+                    example: USDC
+                  network:
+                    type: string
+                    example: testnet
+                  balance:
+                    type: string
+                    example: "100.00"
+
+  /payments/send:
+    post:
+      summary: Send USDC on Stellar
+      description: Sends USDC to a Stellar address. Idempotent — safe to retry with the same idempotency_key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [destination, amount, idempotency_key]
+              properties:
+                destination:
+                  type: string
+                  description: Recipient Stellar public key (starts with G, 56 chars)
+                amount:
+                  type: string
+                  example: "10.00"
+                idempotency_key:
+                  type: string
+                  minLength: 8
+                  maxLength: 64
+                memo:
+                  type: string
+                  maxLength: 28
+      responses:
+        '201':
+          description: Payment sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '422':
+          description: Payment failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /payments/{id}:
+    get:
+      summary: Get payment status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Payment details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '404':
+          description: Payment not found
+
+  /mobile-money/send:
+    post:
+      summary: Send MTN Mobile Money transfer
+      description: Initiates a disbursement to an MTN MoMo wallet. Returns immediately with status=pending. Poll GET /mobile-money/:id for completion.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recipient_phone, amount, currency, idempotency_key]
+              properties:
+                recipient_phone:
+                  type: string
+                  description: MSISDN format, no + prefix
+                  example: "256771234567"
+                amount:
+                  type: string
+                  example: "5000"
+                currency:
+                  type: string
+                  enum: [UGX, KES, RWF, GHS, EUR]
+                provider:
+                  type: string
+                  enum: [mtn, airtel]
+                  default: mtn
+                idempotency_key:
+                  type: string
+                  minLength: 8
+                  maxLength: 64
+                note:
+                  type: string
+                  maxLength: 100
+      responses:
+        '202':
+          description: Transfer initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoMoTransfer'
+
+  /mobile-money/{id}:
+    get:
+      summary: Get mobile money transfer status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Transfer details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoMoTransfer'
+
+  /fx/rate:
+    get:
+      summary: Get exchange rate
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            example: USD
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            example: UGX
+      responses:
+        '200':
+          description: Current rate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                  to:
+                    type: string
+                  rate:
+                    type: number
+                  timestamp:
+                    type: string
+                    format: date-time
+                  validUntil:
+                    type: string
+                    format: date-time
+
+  /transfers:
+    post:
+      summary: Initiate a cross-border transfer
+      description: Moves money across East African corridors. Specify amount in USD — system handles FX and routing automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [corridor, amount_usd, recipient_address, idempotency_key]
+              properties:
+                corridor:
+                  type: string
+                  enum: [UG_KE, UG_RW, KE_UG, KE_RW]
+                amount_usd:
+                  type: string
+                  example: "10.00"
+                recipient_address:
+                  type: string
+                  description: Stellar address or MSISDN phone number
+                idempotency_key:
+                  type: string
+                note:
+                  type: string
+      responses:
+        '202':
+          description: Transfer initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
+
+  /auth/kyc:
+    post:
+      summary: Submit KYC documents
+      description: One-time human verification. After approval the agent operates autonomously forever.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [businessName, registrationNumber, ownerName, ownerIdType, ownerIdNumber, ownerIdDocumentUrl, country]
+              properties:
+                businessName:
+                  type: string
+                registrationNumber:
+                  type: string
+                ownerName:
+                  type: string
+                ownerIdType:
+                  type: string
+                  enum: [national_id, passport, driving_license]
+                ownerIdNumber:
+                  type: string
+                ownerIdDocumentUrl:
+                  type: string
+                  format: uri
+                country:
+                  type: string
+                  example: UG
+      responses:
+        '202':
+          description: KYC submitted for review
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: under_review
+                  submissionId:
+                    type: string
+
+  /auth/kyc/status:
+    get:
+      summary: Check KYC status
+      responses:
+        '200':
+          description: Current KYC status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [not_submitted, under_review, approved, rejected]
+                  submittedAt:
+                    type: string
+                    format: date-time
+                  reviewedAt:
+                    type: string
+                    format: date-time
+                  rejectionReason:
+                    type: string
+
+  /usage:
+    get:
+      summary: Get usage metrics
+      description: Aggregated request counts, payment volume, and error rate for the authenticated agent.
+      responses:
+        '200':
+          description: Usage stats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totals:
+                    type: object
+                    properties:
+                      payments:
+                        type: integer
+                      momoTransfers:
+                        type: integer
+                      crossBorderTransfers:
+                        type: integer
+                      failedPayments:
+                        type: integer
+                  volume:
+                    type: object
+                    properties:
+                      usdcSent:
+                        type: string
+                  last30Days:
+                    type: object
+                    properties:
+                      requests:
+                        type: integer
+                      payments:
+                        type: integer
+                      momoTransfers:
+                        type: integer
+                      crossBorderTransfers:
+                        type: integer
+                  errorRate:
+                    type: string
+                    example: "2.5%"
+
+  /transfers/{id}:
+    get:
+      summary: Get cross-border transfer status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Transfer details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
