@@ -19,6 +19,12 @@ type Tool = {
   fields: { name: string; label: string; placeholder: string; required?: boolean }[]
 }
 
+type PlaygroundResult = {
+  status?: number
+  data?: unknown
+  error?: string
+}
+
 const TOOLS: Tool[] = [
   {
     id: 'get_balance',
@@ -84,7 +90,7 @@ const TOOLS: Tool[] = [
 export default function PlaygroundPage() {
   const [selectedTool, setSelectedTool] = useState<Tool>(TOOLS[0])
   const [fields, setFields] = useState<Record<string, string>>({})
-  const [result, setResult] = useState<any>(null)
+  const [result, setResult] = useState<PlaygroundResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [latencyMs, setLatencyMs] = useState<number | null>(null)
   const [copied, setCopied] = useState(false)
@@ -119,8 +125,8 @@ export default function PlaygroundPage() {
       const data = await res.json()
       setResult({ status: res.status, data })
       setLatencyMs(Date.now() - start)
-    } catch (err: any) {
-      setResult({ error: err.message })
+    } catch (err: unknown) {
+      setResult({ error: err instanceof Error ? err.message : 'request_failed' })
     } finally {
       setLoading(false)
     }
@@ -220,7 +226,7 @@ export default function PlaygroundPage() {
                 {latencyMs && <CardDescription>{latencyMs}ms</CardDescription>}
               </div>
               {result && (
-                <Badge variant={result.status >= 400 ? 'destructive' : 'default'}>
+                <Badge variant={typeof result.status === 'number' && result.status >= 400 ? 'destructive' : 'default'}>
                   {result.status ?? 'Error'}
                 </Badge>
               )}

@@ -7,9 +7,28 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { supabase } from '@/lib/supabase'
 
 type Status = 'all' | 'success' | 'pending' | 'failed'
+type TransactionTab = 'usdc' | 'momo'
+
+type TransactionRow = {
+  id: string
+  status: string
+  destination?: string
+  amount?: string
+  currency?: string
+  tx_hash?: string | null
+  provider?: string | null
+  recipient_phone?: string
+  mtn_transaction_id?: string | null
+  created_at?: string
+}
+
+type TransactionColumn = {
+  key: keyof TransactionRow
+  label: string
+  render: (value: TransactionRow[keyof TransactionRow], row: TransactionRow) => React.ReactNode
+}
 
 const statusVariant: Record<string, 'default' | 'secondary' | 'destructive'> = {
   success: 'default',
@@ -25,42 +44,44 @@ function formatDate(iso: string) {
   return new Date(iso).toLocaleString('en-UG', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function useTransactions(tab: string, status: Status) {
-  const [data, setData] = useState<any[]>([])
+function compact(value: TransactionRow[keyof TransactionRow], start = 8, end = 4) {
+  const text = String(value ?? '')
+  if (!text) return '-'
+  if (text.length <= start + end) return text
+  return `${text.slice(0, start)}...${end > 0 ? text.slice(-end) : ''}`
+}
+
+function useTransactions(tab: TransactionTab, status: Status) {
+  const [data, setData] = useState<TransactionRow[]>([])
   const [loading, setLoading] = useState(true)
 
-  const fetch_ = useCallback(() => {
+  const fetchTransactions = useCallback(async () => {
     const endpoint = tab === 'usdc' ? '/api/proxy/payments' : '/api/proxy/mobile-money'
-    fetch(endpoint)
-      .then((r) => r.json())
-      .then((rows) => {
-        setData(status === 'all' ? rows : rows.filter((r: any) => r.status === status))
-      })
-      .catch(() => setData([]))
-      .finally(() => setLoading(false))
+    try {
+      const res = await fetch(endpoint)
+      const rows = await res.json() as TransactionRow[]
+      setData(status === 'all' ? rows : rows.filter((row) => row.status === status))
+    } catch {
+      setData([])
+    } finally {
+      setLoading(false)
+    }
   }, [tab, status])
 
   useEffect(() => {
-    setLoading(true)
-    fetch_()
-
-    // Supabase Realtime — re-fetch when the relevant table changes
-    const table = tab === 'usdc' ? 'payments' : 'mobile_money_transfers'
-    const channel = supabase
-      .channel(`realtime:${table}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table }, () => {
-        fetch_()
-      })
-      .subscribe()
-
-    return () => { supabase.removeChannel(channel) }
-  }, [tab, status, fetch_])
+    const timeout = window.setTimeout(() => void fetchTransactions(), 0)
+    const interval = window.setInterval(() => void fetchTransactions(), 10_000)
+    return () => {
+      window.clearTimeout(timeout)
+      window.clearInterval(interval)
+    }
+  }, [fetchTransactions])
 
   return { data, loading }
 }
 
 export default function TransactionsPage() {
-  const [tab, setTab] = useState('usdc')
+  const [tab, setTab] = useState<TransactionTab>('usdc')
   const [status, setStatus] = useState<Status>('all')
   const { data, loading } = useTransactions(tab, status)
 
@@ -86,7 +107,7 @@ export default function TransactionsPage() {
         </Select>
       </div>
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as TransactionTab)}>
         <TabsList>
           <TabsTrigger value="usdc">USDC / Stellar</TabsTrigger>
           <TabsTrigger value="momo">MTN / Airtel</TabsTrigger>
@@ -97,12 +118,12 @@ export default function TransactionsPage() {
             loading={loading}
             data={data}
             columns={[
-              { key: 'id', label: 'ID', render: (v) => <code className="text-xs">{v.slice(0, 8)}…</code> },
-              { key: 'status', label: 'Status', render: (v) => <StatusBadge status={v} /> },
-              { key: 'destination', label: 'Destination', render: (v) => <code className="text-xs">{v.slice(0, 8)}…{v.slice(-4)}</code> },
+              { key: 'id', label: 'ID', render: (v) => <code className="text-xs">{compact(v, 8, 0)}</code> },
+              { key: 'status', label: 'Status', render: (v) => <StatusBadge status={String(v)} /> },
+              { key: 'destination', label: 'Destination', render: (v) => <code className="text-xs">{compact(v)}</code> },
               { key: 'amount', label: 'Amount', render: (v) => `${v} USDC` },
-              { key: 'tx_hash', label: 'TX Hash', render: (v) => v ? <code className="text-xs">{v.slice(0, 8)}…</code> : '—' },
-              { key: 'created_at', label: 'Created', render: (v) => formatDate(v) },
+              { key: 'tx_hash', label: 'TX Hash', render: (v) => v ? <code className="text-xs">{compact(v, 8, 0)}</code> : '-' },
+              { key: 'created_at', label: 'Created', render: (v) => v ? formatDate(String(v)) : '-' },
             ]}
           />
         </TabsContent>
@@ -112,13 +133,13 @@ export default function TransactionsPage() {
             loading={loading}
             data={data}
             columns={[
-              { key: 'id', label: 'ID', render: (v) => <code className="text-xs">{v.slice(0, 8)}…</code> },
-              { key: 'status', label: 'Status', render: (v) => <StatusBadge status={v} /> },
+              { key: 'id', label: 'ID', render: (v) => <code className="text-xs">{compact(v, 8, 0)}</code> },
+              { key: 'status', label: 'Status', render: (v) => <StatusBadge status={String(v)} /> },
               { key: 'provider', label: 'Provider', render: (v) => <Badge variant="outline" className="uppercase text-xs">{v ?? 'mtn'}</Badge> },
               { key: 'recipient_phone', label: 'Phone', render: (v) => v },
               { key: 'amount', label: 'Amount', render: (v, row) => `${v} ${row.currency}` },
-              { key: 'mtn_transaction_id', label: 'Ref', render: (v) => v ? <code className="text-xs">{v.slice(0, 10)}…</code> : '—' },
-              { key: 'created_at', label: 'Created', render: (v) => formatDate(v) },
+              { key: 'mtn_transaction_id', label: 'Ref', render: (v) => v ? <code className="text-xs">{compact(v, 10, 0)}</code> : '-' },
+              { key: 'created_at', label: 'Created', render: (v) => v ? formatDate(String(v)) : '-' },
             ]}
           />
         </TabsContent>
@@ -129,8 +150,8 @@ export default function TransactionsPage() {
 
 function TransactionTable({ loading, data, columns }: {
   loading: boolean
-  data: any[]
-  columns: { key: string; label: string; render: (v: any, row?: any) => React.ReactNode }[]
+  data: TransactionRow[]
+  columns: TransactionColumn[]
 }) {
   return (
     <div className="rounded-md border">
